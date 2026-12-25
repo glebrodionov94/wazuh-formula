@@ -39,6 +39,30 @@ class ManagerXML(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 editor._edit(raw, 4, target)
 
+    def test_selective_sections(self):
+        raw = (b'<ossec_config><global><alerts_log>no</alerts_log><jsonout_output>yes</jsonout_output></global>'
+               b'<sca><enabled>yes</enabled><interval>12h</interval></sca><syscheck><frequency>43200</frequency>'
+               b'<directories>/etc</directories></syscheck><rootcheck><frequency>43200</frequency></rootcheck>'
+               b'<alerts><email_alert_level>12</email_alert_level></alerts>'
+               b'<auth><use_password>yes</use_password></auth><vulnerability-detection><feed-update-interval>60m</feed-update-interval>'
+               b'</vulnerability-detection></ossec_config>')
+        options = {'alerts_log': True, 'jsonout_output': True, 'sca_interval': '24h',
+                   'syscheck_frequency': 54000, 'rootcheck_frequency': 86400,
+                   'email_alert_level': 10, 'auth_use_password': True, 'feed_update_interval': '120m'}
+        changed, keys = editor._edit(raw, 4, options)
+        self.assertEqual(set(keys), options.keys() - {'jsonout_output', 'auth_use_password'})
+        self.assertIn(b'<frequency>54000</frequency><directories>/etc</directories>', changed)
+        self.assertIn(b'<rootcheck><frequency>86400</frequency>', changed)
+        self.assertEqual(editor._edit(changed, 4, options), (changed, []))
+        for k, bad in [('sca_interval', '2h;'), ('syscheck_frequency', True), ('rootcheck_frequency', 0),
+                       ('alerts_log', 1), ('feed_update_interval', '5m'), ('email_alert_level', 17)]:
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                editor._edit(raw, 4, {k: bad})
+
+    def test_five_only(self):
+        raw = b'<wazuh_config><remote><legacy><queue_size>123</queue_size></legacy></remote></wazuh_config>'
+        self.assertEqual(editor._edit(raw, 5, {'legacy_queue_size': 4096}), (raw.replace(b'123', b'4096'), ['legacy_queue_size']))
+
     def test_reject_bad_ports(self):
         data = b'<ossec_config><remote><connection>secure</connection><port>1514</port></remote><auth><port>1515</port></auth></ossec_config>'
         for port in (1515, 0, 65536, True, '1514'):

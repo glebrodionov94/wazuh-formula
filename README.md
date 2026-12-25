@@ -163,6 +163,14 @@ salt-call --local pillar.get wazuh_deploy:manager:remote_port
 | `log_format` | обе | Строка `plain`, `json` или `'plain,json'`. |
 | `log_alert_level` | 4.x | Минимальный уровень записи оповещений, целое `1..16`. |
 | `queue_size` | 4.x | Размер очереди `remote`, целое `1..262144`. |
+| `alerts_log`, `jsonout_output` | 4.x | Логические значения `true`/`false` для существующих полей `global`. Отключение JSON может прервать передачу событий. |
+| `email_alert_level` | 4.x | Целое `1..16`. Не включает отправку почты. |
+| `syscheck_frequency`, `rootcheck_frequency` | 4.x | Период в секундах, целое `60..604800`. Списки каталогов не изменяются. |
+| `sca_interval` | 4.x | Интервал SCA от `60m` до `168h` (минуты или часы). |
+| `feed_update_interval` | обе | Период обновления данных от `60m` до `168h`, не включает службу автоматически. |
+| `auth_use_password` | обе | `true`/`false` для `auth/use_password`. Перед включением подготовьте пароль отдельно. Не относится к токену Agent 5.0. |
+| `legacy_queue_size` | 5.0 | Очередь старого протокола `remote/legacy/queue_size`, целое `1..262144`. |
+| `cluster_role`, `cluster_bind`, `cluster_master`, `cluster_key_ref` | обе | Задаются вместе с именами, портом и `rollback.enabled: true`. Для 4.x также нужен `cluster_enabled`. См. [пример с Vault](docs/cluster.md). |
 | `bind_address` | 5.0 | Локальный IPv4 для привязки HTTPS. Адрес должен принадлежать этому узлу. |
 | `indexer_url` | 5.0 | Один существующий `indexer/hosts/host` в виде `https://имя:порт`, без пароля и пути. Несколько адресов редактор не перезаписывает. |
 

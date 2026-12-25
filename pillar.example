@@ -5,6 +5,7 @@
 # Не объединяйте несколько wazuh_deploy в одном файле: один узел = одна роль.
 # 08 дополняет Debian, 09 и 10 относятся к API-контроллеру, а не к агенту.
 # Замените имена, адреса, версии, пути и ID. Примеры не содержат секретов.
+# Примеры master и worker с общим ключом через SDB: docs/cluster.md. Не добавляйте сам ключ в pillar.
 # Дополнительные поля ВНУТРИ wazuh_deploy (не копируйте все сразу):
 #   preflight: {enabled: true, min_memory_mb: 4096, min_free_disk_gb: 20}
 #   rollback: {enabled: true, retain: 5, health_timeout: 120}  # Только работающий Manager + manager.

@@ -1,4 +1,5 @@
 """Edit only allowlisted Wazuh manager values, never returning the XML or key material."""
+import hashlib
 import ipaddress
 import os
 import re
@@ -14,21 +15,77 @@ __virtualname__ = 'wazuh_manager_config'
 _PATHS = {4: '/var/ossec/etc/ossec.conf', 5: '/etc/wazuh-manager/wazuh-manager.conf'}
 _COMMON = {'log_format': 'logging/log_format', 'node_name': 'cluster/node_name',
            'cluster_name': 'cluster/name', 'cluster_port': 'cluster/port',
+           'auth_use_password': 'auth/use_password', 'feed_update_interval': 'vulnerability-detection/feed-update-interval',
            'enrollment_port': 'auth/port', 'disconnect_time': 'global/agents_disconnection_time'}
 _FIELDS = {
     4: {**_COMMON, 'remote_port': 'remote/port', 'log_alert_level': 'alerts/log_alert_level',
-        'queue_size': 'remote/queue_size'},
+        'queue_size': 'remote/queue_size', 'alerts_log': 'global/alerts_log',
+        'jsonout_output': 'global/jsonout_output', 'syscheck_frequency': 'syscheck/frequency',
+        'rootcheck_frequency': 'rootcheck/frequency', 'email_alert_level': 'alerts/email_alert_level',
+        'sca_interval': 'sca/interval'},
     5: {**_COMMON, 'remote_port': 'remote/https/port', 'bind_address': 'remote/https/bind_addr',
-        'indexer_url': 'indexer/hosts/host'},
+        'legacy_queue_size': 'remote/legacy/queue_size', 'indexer_url': 'indexer/hosts/host'},
 }
 
 
+_TOPOLOGY = {'cluster_role': 'cluster/node_type', 'cluster_bind': 'cluster/bind_addr',
+             'cluster_master': 'cluster/nodes/node', 'cluster_key_ref': 'cluster/key'}
+_CLUSTER_ARGS = set(_TOPOLOGY) | {'cluster_enabled', 'cluster_previous_sha256'}
+
+
+def _topology(major, settings):
+    fields = dict(_TOPOLOGY)
+    if major == 4:
+        fields['cluster_enabled'] = 'cluster/disabled'
+    required = fields.keys() | {'cluster_name', 'node_name', 'cluster_port'}
+    if not required <= settings.keys() or (major == 5 and 'cluster_enabled' in settings):
+        raise ValueError('Incomplete or incompatible cluster settings')
+    role = settings['cluster_role']
+    ref = settings['cluster_key_ref']
+    previous = settings.get('cluster_previous_sha256', '0' * 64)
+    if (role not in ('master', 'worker') or type(settings.get('cluster_enabled', True)) is not bool
+            or not isinstance(previous, str) or not re.fullmatch('[a-f0-9]{64}', previous)
+            or not isinstance(ref, str) or not re.fullmatch('[A-Za-z0-9_-]+/[A-Za-z0-9_./:-]+', ref)
+            or '..' in ref or '//' in ref):
+        raise ValueError('Invalid cluster parameters')
+    for key in ('cluster_bind', 'cluster_master'):
+        value = settings[key]
+        if not isinstance(value, str) or not value:
+            raise ValueError('Specify an IPv4 address')
+        ip = ipaddress.IPv4Address(value)
+        if ip.is_multicast or ip.is_unspecified or ip.is_loopback or ip.is_reserved or ip.is_link_local:
+            raise ValueError('Expected a unicast interface')
+    if (settings['cluster_bind'] == settings['cluster_master']) != (role == 'master'):
+        raise ValueError('Cluster role and master IP disagree')
+    return fields
+
+
+def _key(settings, old):
+    try:
+        value = __salt__['sdb.get']('sdb://' + settings['cluster_key_ref'])  # noqa: F821
+    except Exception:  # noqa: BLE001 - SDB errors can include credentials
+        raise ValueError('Cluster secret unavailable') from None
+    if not isinstance(value, str) or not re.fullmatch('[A-Za-z0-9]{32}', value):
+        raise ValueError('Invalid cluster secret')
+    if old and old != value.encode() and hashlib.sha256(old).hexdigest() != settings.get('cluster_previous_sha256'):
+        raise ValueError('Existing cluster key differs')
+    return value
+
+
 def _value(key, value):
-    if key.endswith('_port') or key in ('log_alert_level', 'queue_size'):
-        lo, hi = {'log_alert_level': (1, 16), 'queue_size': (1, 262144)}.get(key, (1, 65535))
+    ranges = {'log_alert_level': (1, 16), 'email_alert_level': (1, 16), 'queue_size': (1, 262144),
+              'legacy_queue_size': (1, 262144), 'syscheck_frequency': (60, 604800), 'rootcheck_frequency': (60, 604800)}
+    if key in ('alerts_log', 'jsonout_output', 'auth_use_password') and type(value) is bool:
+        return 'yes' if value else 'no'
+    if key.endswith('_port') or key in ranges:
+        lo, hi = ranges.get(key, (1, 65535))
         if type(value) is int and lo <= value <= hi:
             return str(value)
     elif isinstance(value, str):
+        if key in ('sca_interval', 'feed_update_interval') and re.fullmatch('[1-9][0-9]{0,4}[mh]', value):
+            minutes = int(value[:-1]) * (60 if value[-1] == 'h' else 1)
+            if 60 <= minutes <= 10080:
+                return value
         if key == 'log_format' and value in ('plain', 'json', 'plain,json'):
             return value
         if key in ('node_name', 'cluster_name') and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}', value):
@@ -55,8 +112,16 @@ def _edit(raw, major, settings):
     spans = {}
     check_remote = major == 4 and 'remote_port' in settings
     remote_parents = {}
-    fields = _FIELDS[major]
-    wanted = {fields[k]: _value(k, v) for k, v in settings.items()}
+    fields = _FIELDS[major].copy()
+    wiring = bool(settings.keys() & _CLUSTER_ARGS)
+    wanted = {fields[k]: _value(k, v) for k, v in settings.items() if k not in _CLUSTER_ARGS}
+    blocks = set()
+    if wiring:
+        extra = _topology(major, settings)
+        fields.update(extra)
+        wanted.update({path: settings[k] for k, path in extra.items()})
+        if major == 4:
+            wanted['cluster/disabled'] = 'no' if settings['cluster_enabled'] else 'yes'
 
     def opening(tag, attrs):
         if len(stack) == 1 and tag != root:
@@ -70,6 +135,8 @@ def _edit(raw, major, settings):
             remote_parents[path] = stack[-1][1]
         elif path not in wanted and path not in ('remote/port', 'remote/https/port', 'remote/legacy/port', 'auth/port', 'cluster/port'):
             return
+        if wiring and path.startswith('cluster/'):
+            blocks.add(stack[2][1])
         end = parser.CurrentByteIndex
         begin = start + len(tag) + 2
         if data[start:begin] != f'<{tag}>'.encode() or b'<' in data[begin:end] or path in spans:
@@ -84,6 +151,10 @@ def _edit(raw, major, settings):
     if check_remote and (remote_parents.get('remote/connection') != remote_parents['remote/port']
                          or data[slice(*spans['remote/connection'])] != b'secure'):
         raise ValueError('Expected a secure connection in the same remote block')
+    if wiring:
+        if len(blocks) != 1:
+            raise ValueError('Split cluster block')
+        wanted['cluster/key'] = _key(settings, data[slice(*spans['cluster/key'])])
     ports = [int(wanted.get(path, data[a:b])) for path, (a, b) in spans.items() if path.endswith('/port')]
     if len(set(ports)) != len(ports):
         raise ValueError('Conflicting listener ports')
@@ -246,7 +317,7 @@ def guarded(name, major, settings, retain=5, health_timeout=120):
     """Change a running Manager only, restoring XML and retrying service start on failure."""
     ret = {'name': name, 'changes': {}, 'result': False, 'comment': 'Guarded manager update rejected'}
     if (type(major) is not int or major not in _PATHS or name != _PATHS[major]
-            or not isinstance(settings, dict) or not settings or not settings.keys() <= _FIELDS[major].keys()
+            or not isinstance(settings, dict) or not settings or not settings.keys() <= (_FIELDS[major].keys() | _CLUSTER_ARGS)
             or type(retain) is not int or not 1 <= retain <= 50
             or type(health_timeout) is not int or not 10 <= health_timeout <= 600):
         return ret

@@ -52,10 +52,44 @@
   {%- if c.role != 'manager' or c.manager is not mapping or not c.manager or c.config_source or c.manager_address is not none or c.accept_package_config is not sameas false %}
     {{ raise('manager settings require an exclusive Linux manager deployment') }}
   {%- endif %}
-  {%- set common = ['log_format', 'node_name', 'cluster_name', 'cluster_port', 'enrollment_port', 'disconnect_time', 'remote_port'] %}
-  {%- set extra = ['log_alert_level', 'queue_size'] if major == 4 else ['bind_address', 'indexer_url'] %}
+  {%- set common = ['log_format', 'node_name', 'cluster_name', 'cluster_port', 'enrollment_port', 'disconnect_time', 'remote_port', 'auth_use_password', 'feed_update_interval'] %}
+  {%- set extra = ['log_alert_level', 'queue_size', 'email_alert_level', 'alerts_log', 'jsonout_output', 'syscheck_frequency', 'rootcheck_frequency', 'sca_interval'] if major == 4 else ['bind_address', 'indexer_url', 'legacy_queue_size'] %}
+  {%- set topology = ['cluster_role', 'cluster_bind', 'cluster_master', 'cluster_key_ref'] + (['cluster_enabled'] if major == 4 else []) %}
+  {%- set wiring = topology + ['cluster_previous_sha256'] %}
+  {%- if c.manager.keys() | select('in', wiring) | list %}
+    {%- set m = c.manager %}
+    {%- for k in topology + ['node_name', 'cluster_name', 'cluster_port'] if k not in m %}
+      {{ raise('Cluster settings require a complete topology') }}
+    {%- endfor %}
+    {%- if c.rollback is not mapping or c.rollback.get('enabled') is not sameas true
+        or m.cluster_role not in ['master','worker'] or (major == 4 and m.cluster_enabled is not boolean)
+        or m.cluster_key_ref is not string or not (m.cluster_key_ref | regex_match('^[A-Za-z0-9_-]+/[A-Za-z0-9_./:-]+\\Z'))
+        or '..' in m.cluster_key_ref or '//' in m.cluster_key_ref
+        or (m.cluster_bind == m.cluster_master) != (m.cluster_role == 'master') %}
+      {{ raise('Cluster settings require rollback and valid role, addresses and SDB reference') }}
+    {%- endif %}
+    {%- for ip in [m.cluster_bind, m.cluster_master] %}
+      {%- if ip is not string or not (ip | regex_match('^[0-9]{1,3}([.][0-9]{1,3}){3}\\Z')) %}
+        {{ raise('Cluster settings require IPv4 addresses') }}
+      {%- endif %}
+    {%- endfor %}
+    {%- if 'cluster_previous_sha256' in m and (m.cluster_previous_sha256 is not string or not (m.cluster_previous_sha256 | regex_match('^[a-f0-9]{64}\\Z'))) %}
+      {{ raise('Cluster settings: invalid previous key fingerprint') }}
+    {%- endif %}
+  {%- endif %}
   {%- for k, v in c.manager.items() %}
-    {%- if k not in common + extra %}{{ raise('Unsupported manager setting for this major') }}{% endif %}
+    {%- if k not in common + extra + wiring %}{{ raise('Unsupported manager setting for this major') }}{% endif %}
+    {%- if (k in ['alerts_log', 'jsonout_output', 'auth_use_password'] and v is not boolean)
+        or (k in ['syscheck_frequency','rootcheck_frequency'] and (v is not integer or not 60 <= v <= 604800))
+        or (k in ['log_alert_level','email_alert_level'] and (v is not integer or not 1 <= v <= 16))
+        or (k in ['queue_size','legacy_queue_size'] and (v is not integer or not 1 <= v <= 262144)) %}
+      {{ raise('Invalid manager scalar option') }}
+    {%- endif %}
+    {%- if k in ['sca_interval','feed_update_interval'] %}
+      {%- if v is not string or not (v | regex_match('^[1-9][0-9]{0,4}[mh]\\Z')) or not 60 <= (v[:-1] | int) * (60 if v[-1] == 'h' else 1) <= 10080 %}
+        {{ raise('Use a manager interval from 60m to 168h') }}
+      {%- endif %}
+    {%- endif %}
     {%- if k.endswith('_port') and (v is not integer or v < 1 or v > 65535) %}{{ raise('Invalid manager port') }}{% endif %}
   {%- endfor %}
 {%- elif c.role == 'agent' and not c.preserve_agent_config %}
