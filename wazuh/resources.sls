@@ -11,7 +11,7 @@
   {{ raise('Set a named API profile') }}
 {%- endif %}
 {%- for name, options in data.groups.items() %}
-{%- if name is not string or not (name | regex_match('^[a-zA-Z0-9._-]{1,128}$')) or name | lower in ['.', '..', 'all'] %}
+{%- if name is not string or not (name | regex_match('^[a-zA-Z0-9._-]{1,128}\\Z')) or name | lower in ['.', '..', 'all'] %}
   {{ raise('Invalid Wazuh group name') }}
 {%- endif %}
 {%- if options is not mapping or options | length > 1 or (options and 'source' not in options) %}

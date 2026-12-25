@@ -1,5 +1,17 @@
 # Isolated acceptance checks
 
+## Render-only checks (no API calls or state.apply)
+
+Run `python3 tests/render.py` from a trusted checkout as an unprivileged user
+on a Debian 12 amd64 test VM with Salt 3008.2, saltext-wazuh 1.2.0 available
+to Salt, and no Wazuh manager or agent package installed. Use `umask 077`.
+The script creates temporary local Salt roots and calls only `state.show_sls`.
+It checks both deployment roles, group validation, preservation of quoted IDs,
+additive and exact membership options, duplicate IDs and trailing newlines.
+It does not prove that the manager API is reachable or that an agent connects.
+
+## Mutating integration checks
+
 Use **disposable** systemd-nspawn Debian 12 amd64 guests on an approved test VM.
 Only loopback may be present. Do not point at a real minion, pillar or live manager.
 All tests modify their guest. Do not use Python `-O` or disable assertions.

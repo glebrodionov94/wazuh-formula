@@ -13,14 +13,14 @@
   {{ raise('Unknown wazuh_deploy parameter') }}
 {%- endif %}
 {%- endfor %}
-{%- if c.role not in ['agent', 'manager'] or c.version is not string or not (c.version | regex_match('^4[.][0-9]+[.][0-9]+-[0-9]+$')) %}
+{%- if c.role not in ['agent', 'manager'] or c.version is not string or not (c.version | regex_match('^4[.][0-9]+[.][0-9]+-[0-9]+\\Z')) %}
   {{ raise('Set wazuh_deploy role and exact 4.x.y-n package version') }}
 {%- endif %}
 {%- if c.config_source is not none and (c.config_source is not string or not c.config_source.startswith('salt://') or '..' in c.config_source) %}
   {{ raise('config_source must point to a trusted salt:// file') }}
 {%- endif %}
 {%- if c.role == 'agent' %}
-  {%- if c.config_source is none and (c.manager_address is not string or not (c.manager_address | regex_match('^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$'))) %}
+  {%- if c.config_source is none and (c.manager_address is not string or not (c.manager_address | regex_match('^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}\\Z'))) %}
     {{ raise('Provide an agent manager_address or complete config_source') }}
   {%- endif %}
   {%- if c.config_source and c.manager_address is not none %}
