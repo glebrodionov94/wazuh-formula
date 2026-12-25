@@ -25,7 +25,13 @@ All tests modify their guest. Do not use Python `-O` or disable assertions.
    verify the CA and API, then run `python3 wazuh-formula/tests/resources.py`.
    The test creates a unique temporary group, updates XML, checks dry-run and
    repeat behavior, removes that group and restores the lab pillar. Inspect guest
-   logs and residual test groups if interrupted. Stop the guests when done.
+   logs and residual test groups if interrupted.
+5. In the same manager lab, with saltext-wazuh 1.2.0+ available to both Salt
+   and the test interpreter, run `python3 wazuh-formula/tests/memberships.py`
+   **before** stopping the manager. This creates a unique never-connected
+   inventory entry and two groups, checks additive and exact changes, rejects
+   an ID/name mismatch and removes the fixtures. It does not start an agent
+   process or prove an endpoint handshake.
 
 This does not test enrollment, multi-node behavior, vulnerability data ingestion,
 recovery after power loss, or a production Vault deployment.

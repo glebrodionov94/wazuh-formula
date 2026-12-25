@@ -12,6 +12,7 @@ An independent controller state reconciles API groups through
 | `wazuh.package` | Install the exact version from an already trusted APT repository |
 | `wazuh.config` | Require package, validate XML structure before replacing `ossec.conf` |
 | `wazuh.service` | Require configuration; watch managed configuration changes |
+| `wazuh.memberships` | Separate controller phase: assign existing groups to registered inventory IDs |
 | `wazuh.resources` | On a trusted controller only: create groups, optionally reconcile `agent.conf` |
 
 Use a current signed APT source or internal mirror, provision its key separately,
@@ -67,6 +68,31 @@ The optional `source` is a complete shared configuration; validate it on a
 canary before targeting populated groups. Creation and XML upload are not an
 atomic transaction: a failed upload reports any verified creation. Fix the
 failure and apply again. No delete or implicit membership changes are performed.
+
+## Membership reconciliation
+
+Requires saltext-wazuh **1.2.0+** on the controller. Apply `wazuh.resources`
+first if groups need to be created. Then render, dry-run and apply
+`wazuh.memberships` separately. A missing group or agent is an error; this SLS
+does not provision agents, distribute keys or restart endpoints.
+
+```yaml
+wazuh_memberships:
+  profile: default
+  agents:
+    edge-01:
+      identifier: '001'
+      groups: [linux, monitoring]
+      exact: false
+```
+
+Use the exact registered name and the full quoted string ID. Duplicate IDs,
+unknown options, empty group sets and non-boolean `exact` are rejected. The
+name/ID check is mandatory in this SLS. `exact: false` only adds groups;
+`exact: true` removes unlisted non-default groups after verifying the desired
+memberships. Removing an entry from pillar does not delete anything. Serialize
+changes per agent: API operations are not atomic and the manager can change
+between reads and writes. Inspect partial results before reapplying.
 
 ## Validation and release boundary
 
