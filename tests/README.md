@@ -35,3 +35,29 @@ All tests modify their guest. Do not use Python `-O` or disable assertions.
 
 This does not test enrollment, multi-node behavior, vulnerability data ingestion,
 recovery after power loss, or a production Vault deployment.
+
+## Signed repository and agent configuration
+
+Use the loopback-only guest named `wazuh-agent-lab`. Supply an untracked
+`/srv/lab/wazuh-formula/lab-wazuh.asc` and an offline mirror at
+`/opt/wazuh-mirror` with independently authenticated Wazuh InRelease,
+`dists/stable/main/binary-amd64/Packages.gz` and the referenced agent package.
+Do not re-sign vendor metadata. Use the default Debian archive public keys,
+APT 2.6, English diagnostics and a fresh Salt lab log. Run from `/srv/lab`:
+
+- On an **empty** agent guest without APT sources, package lists or cached
+  agent packages, run `python3 wazuh-formula/tests/bootstrap.py`. It checks
+  the combined dry-run, first install and repeat, including unit enablement.
+- On a **converged** agent guest with lab pillar, no `/etc/apt/sources.list`
+  and no existing `wazuh-salt.sources`, run `python3 wazuh-formula/tests/repository.py`.
+  This covers an unrelated pinned signer against a cached mirror, bad input,
+  two corrupted signature attempts, recovery and unit identity. Use a separate
+  fixture or set aside only the disposable source created by the bootstrap test.
+- With the signed file mirror active, `python3 wazuh-formula/tests/https_mirror.py`
+  serves that mirror on loopback with an ephemeral certificate. It tests TLS
+  rejection, temporary trust scoped to APT for 127.0.0.1 and restoration. Check
+  for stale `/etc/apt/apt.conf.d/99wazuh-lab-ca` if interrupted. No public
+  network is used. A missing optional Packages.bz2 may fall back to Packages.gz.
+- `python3 wazuh-formula/tests/test_config.py` compares native candidate checks
+  for a valid port and a port above 65535. `negative.py agent` also checks the
+  latter through Salt with unchanged configuration and service identity.

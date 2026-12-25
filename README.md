@@ -8,23 +8,56 @@ An independent controller state reconciles API groups through
 
 | SLS | Scope |
 | --- | --- |
-| `wazuh` | Package → configuration → enabled systemd service |
-| `wazuh.package` | Install the exact version from an already trusted APT repository |
+| `wazuh` | Optional repository → package → configuration → enabled systemd service |
+| `wazuh.package` | Install the exact version, requiring the managed source if configured |
+| `wazuh.repository` | Opt-in Deb822 source with inline public key and signature check |
 | `wazuh.config` | Require package, validate XML structure before replacing `ossec.conf` |
 | `wazuh.service` | Require configuration; watch managed configuration changes |
 | `wazuh.memberships` | Separate controller phase: assign existing groups to registered inventory IDs |
 | `wazuh.resources` | On a trusted controller only: create groups, optionally reconcile `agent.conf` |
 
-Use a current signed APT source or internal mirror, provision its key separately,
-refresh metadata, and check `apt-cache policy wazuh-manager wazuh-agent` before
-applying. The formula does not add repositories, install the extension, override
-APT trust, hold packages, perform upgrades/downgrades or switch roles. Version
-mismatch fails at render time. Exclude Wazuh from unattended upgrades separately.
+By default, provision a signed APT source and refresh its metadata separately.
+Alternatively opt into the source below. Before rollout check `apt-cache policy
+wazuh-manager wazuh-agent` for conflicting origins. This formula does not install
+the Salt extension, hold packages, migrate versions or switch roles. Installed
+version mismatch fails at render time. Exclude Wazuh from unattended upgrades
+separately.
+
+## Optional signed APT source
+
+On Debian 12 amd64, verify the signing key fingerprint against an independent
+trusted channel. Put the **public** ASCII-armored key (one block, LF endings)
+in a reviewed Salt file root, then run `sha256sum` on those exact bytes. Put
+the lowercase digest in a separately reviewed common pillar, replacing the
+placeholder below. Do not fetch a key and automatically trust its digest.
+
+```yaml
+wazuh_repository:
+  key_source: salt://keys/wazuh.asc
+  key_sha256: 'REPLACE_WITH_64_LOWERCASE_HEX_DIGITS'
+  uri: https://packages.wazuh.com/4.x/apt/
+```
+
+`uri` defaults to the URL shown. Credential-free HTTPS or an absolute `file:///`
+mirror must provide signed `stable/main` metadata and amd64 packages. Provision
+CA trust separately. Remove duplicate definitions of this source yourself.
+`Signed-By` applies only to `/etc/apt/sources.list.d/wazuh-salt.sources`, not
+the global keyring. It does not prevent other configured repositories from
+supplying the same package; manage origin preferences separately.
+
+Apply `wazuh.repository` alone to stage trust, or include this pillar with
+`wazuh`. Render checks the supplied key digest. Dry-run does not contact the
+mirror. When the source content changes, a real apply runs a scoped `apt-get
+update` against the proposed source before replacing the file. This can change
+APT lists and run APT hooks. Failure blocks dependent states and leaves the
+previous source definition in place. Correct the input and apply again. This
+is not periodic metadata refresh; schedule that separately. Removing the pillar
+stops management, not trust: explicitly retire the file when decommissioning.
 
 ## Pillar
 
 Load common values first and plain host YAML second. See [examples](examples/).
-The formula reads only `wazuh_deploy` through the template mapstack. Keep API
+The deployment map reads `wazuh_deploy` through the template mapstack. Keep API
 profiles in the controller's private configuration under `wazuh:profiles`, not
 in formula parameters. Do not store credentials, private keys or enrollment
 passwords in the Salt fileserver. Use your existing Vault/SDB provider.
@@ -54,8 +87,11 @@ salt-call --local --retcode-passthrough state.apply wazuh
 ```
 
 Compare the unit's `InvocationID` before and after the second apply; expect no
-changes. `--local` itself does **not** isolate the target OS. Template and XML
-checks are structural, not a substitute for version-specific Wazuh validation.
+changes. `--local` itself does **not** isolate the target OS. A changed agent file
+must pass structural checks and `wazuh-agentd -t -c` against the temporary
+candidate before replacement. Failure, missing binary or timeout blocks the
+change. Check protected local Wazuh logs for diagnostics. This covers the agent
+connection parser, not all other daemons. Manager checks are structural only.
 After a manager change verify `wazuh_manager.validate` and API health. On
 failure, restore a reviewed last-known-good file, reapply and verify health;
 there is no automatic rollback. Upgrade/cluster orchestration is outside scope.

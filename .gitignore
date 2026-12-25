@@ -8,3 +8,5 @@ __pycache__/
 /lab-manager.conf
 /invalid-lab.conf
 /saltlab-*.conf
+*.asc
+*.gpg

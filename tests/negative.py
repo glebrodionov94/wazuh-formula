@@ -28,6 +28,12 @@ def main(role):
         failure = call('state.apply', 'wazuh', fail=True)
         assert any(item['__id__'] == 'wazuh-config' and item['result'] is False for item in failure.values())
         assert before == snapshot(role)
+        if role == 'agent':
+            candidate.write_text('<ossec_config><client><server><address>127.0.0.1</address>'
+                                 '<port>90000</port></server></client></ossec_config>')
+            failure = call('state.apply', 'wazuh', fail=True)
+            assert any(item['__id__'] == 'wazuh-config' and item['result'] is False for item in failure.values())
+            assert before == snapshot(role)
         print('Invalid inputs and invalid XML rejected; configuration and service unchanged')
     finally:
         path.write_text(old)
