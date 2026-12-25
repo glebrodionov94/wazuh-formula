@@ -1,0 +1,7 @@
+---
+values:
+  role: null
+  version: null
+  manager_address: null
+  config_source: null
+  accept_package_config: false

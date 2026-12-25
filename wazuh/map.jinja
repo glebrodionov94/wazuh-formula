@@ -1,0 +1,39 @@
+{# template-formula mapstack: keep API credentials out of the formula map. #}
+{%- set tplroot = tpldir.split('/')[0] %}
+{%- from tplroot ~ '/libmapstack.jinja' import mapstack with context %}
+{%- set stack = mapstack(matchers=['defaults.yaml', 'I@wazuh_deploy'],
+                         dirs=[tplroot ~ '/parameters']) | load_yaml %}
+{%- set mapdata = stack['values'] %}
+{%- set c = mapdata %}
+{%- if grains.get('os') != 'Debian' or grains.get('osmajorrelease') | string != '12' or grains.get('osarch') != 'amd64' %}
+  {{ raise('wazuh requires Debian 12 amd64') }}
+{%- endif %}
+{%- for key in c %}
+{%- if key not in ['role', 'version', 'config_source', 'manager_address', 'accept_package_config'] %}
+  {{ raise('Unknown wazuh_deploy parameter') }}
+{%- endif %}
+{%- endfor %}
+{%- if c.role not in ['agent', 'manager'] or c.version is not string or not (c.version | regex_match('^4[.][0-9]+[.][0-9]+-[0-9]+$')) %}
+  {{ raise('Set wazuh_deploy role and exact 4.x.y-n package version') }}
+{%- endif %}
+{%- if c.config_source is not none and (c.config_source is not string or not c.config_source.startswith('salt://') or '..' in c.config_source) %}
+  {{ raise('config_source must point to a trusted salt:// file') }}
+{%- endif %}
+{%- if c.role == 'agent' %}
+  {%- if c.config_source is none and (c.manager_address is not string or not (c.manager_address | regex_match('^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$'))) %}
+    {{ raise('Provide an agent manager_address or complete config_source') }}
+  {%- endif %}
+  {%- if c.config_source and c.manager_address is not none %}
+    {{ raise('Do not combine config_source and manager_address') }}
+  {%- endif %}
+{%- elif c.manager_address is not none or (not c.config_source and c.accept_package_config is not sameas true) %}
+  {{ raise('Manager needs config_source or explicit accept_package_config: true') }}
+{%- endif %}
+{%- set other = 'wazuh-' ~ ('agent' if c.role == 'manager' else 'manager') %}
+{%- if salt['pkg.version'](other) %}
+  {{ raise('Refusing to replace another installed Wazuh role') }}
+{%- endif %}
+{%- set installed = salt['pkg.version']('wazuh-' ~ c.role) %}
+{%- if installed and installed != c.version %}
+  {{ raise('Installed Wazuh version differs; perform a planned migration separately') }}
+{%- endif %}
