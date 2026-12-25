@@ -5,32 +5,65 @@
                          dirs=[tplroot ~ '/parameters']) | load_yaml %}
 {%- set mapdata = stack['values'] %}
 {%- set c = mapdata %}
-{%- if grains.get('os') != 'Debian' or grains.get('osmajorrelease') | string != '12' or grains.get('osarch') != 'amd64' %}
-  {{ raise('wazuh requires Debian 12 amd64') }}
+{%- set windows = grains.get('os') == 'Windows' %}
+{%- if windows %}
+  {%- if c.role != 'agent' %}{{ raise('Manager is Linux-only') }}{% endif %}
+  {%- if 'wazuh_repository' in pillar %}{{ raise('APT is Linux-only') }}{% endif %}
+  {%- if grains.get('osarch', '') | lower not in ['amd64', 'x86_64', '64-bit', '64bit'] %}
+    {{ raise('Windows requires an x64 OS and standard agent install path') }}
+  {%- endif %}
+  {%- if c.version not in ['4.14.12', '5.0.0'] %}{{ raise('Pin MSI version 4.14.12 or 5.0.0') }}{% endif %}
+{%- else %}
+  {%- if grains.get('os') != 'Debian' or grains.get('osmajorrelease') | string != '12' or grains.get('osarch') != 'amd64' %}
+    {{ raise('Linux deployment requires Debian 12 amd64') }}
+  {%- endif %}
+  {%- if c.role not in ['agent', 'manager'] or c.version is not string or not (c.version | regex_match('^(4[.][0-9]+[.][0-9]+-[0-9]+|5[.]0[.]0-1)\\Z')) %}
+    {{ raise('Set role and exact 4.x.y-n or 5.0.0-1 package version') }}
+  {%- endif %}
 {%- endif %}
+{%- set major = c.version[0] | int %}
 {%- for key in c %}
-{%- if key not in ['role', 'version', 'config_source', 'manager_address', 'accept_package_config'] %}
+{%- if key not in ['role', 'version', 'config_source', 'manager_address', 'accept_package_config', 'manager', 'preserve_agent_config', 'manager_port'] %}
   {{ raise('Unknown wazuh_deploy parameter') }}
 {%- endif %}
 {%- endfor %}
-{%- if c.role not in ['agent', 'manager'] or c.version is not string or not (c.version | regex_match('^4[.][0-9]+[.][0-9]+-[0-9]+\\Z')) %}
-  {{ raise('Set wazuh_deploy role and exact 4.x.y-n package version') }}
-{%- endif %}
 {%- if c.config_source is not none and (c.config_source is not string or not c.config_source.startswith('salt://') or '..' in c.config_source) %}
   {{ raise('config_source must point to a trusted salt:// file') }}
 {%- endif %}
-{%- if c.role == 'agent' %}
+{%- if c.manager_port is not none and (c.role != 'agent' or c.config_source or c.preserve_agent_config or c.manager_port is not integer or c.manager_port < 1 or c.manager_port > 65535) %}
+  {{ raise('Invalid agent manager_port; use an integer 1..65535 only with manager_address') }}
+{%- endif %}
+{%- if c.preserve_agent_config is not boolean or (c.preserve_agent_config and (c.role != 'agent' or c.manager_address is not none or c.config_source is not none)) %}
+  {{ raise('preserve_agent_config cannot replace an explicit configuration or apply to a manager') }}
+{%- endif %}
+{%- if c.manager is not none %}
+  {%- if c.role != 'manager' or c.manager is not mapping or not c.manager or c.config_source or c.manager_address is not none or c.accept_package_config is not sameas false %}
+    {{ raise('manager settings require an exclusive Linux manager deployment') }}
+  {%- endif %}
+  {%- set common = ['log_format', 'node_name', 'cluster_name', 'cluster_port', 'enrollment_port', 'disconnect_time', 'remote_port'] %}
+  {%- set extra = ['log_alert_level', 'queue_size'] if major == 4 else ['bind_address', 'indexer_url'] %}
+  {%- for k, v in c.manager.items() %}
+    {%- if k not in common + extra %}{{ raise('Unsupported manager setting for this major') }}{% endif %}
+    {%- if k.endswith('_port') and (v is not integer or v < 1 or v > 65535) %}{{ raise('Invalid manager port') }}{% endif %}
+  {%- endfor %}
+{%- elif c.role == 'agent' and not c.preserve_agent_config %}
   {%- if c.config_source is none and (c.manager_address is not string or not (c.manager_address | regex_match('^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}\\Z'))) %}
     {{ raise('Provide an agent manager_address or complete config_source') }}
   {%- endif %}
   {%- if c.config_source and c.manager_address is not none %}
     {{ raise('Do not combine config_source and manager_address') }}
   {%- endif %}
-{%- elif c.manager_address is not none or (not c.config_source and c.accept_package_config is not sameas true) %}
+{%- elif c.role == 'manager' and (c.manager_address is not none or (not c.config_source and c.accept_package_config is not sameas true)) %}
   {{ raise('Manager needs config_source or explicit accept_package_config: true') }}
 {%- endif %}
+{%- if major == 5 and c.role == 'manager' and c.config_source %}
+  {{ raise('Use manager settings on 5.0 to retain the locally generated cluster key') }}
+{%- endif %}
+{%- if c.accept_package_config is not boolean or (c.accept_package_config and (c.config_source or c.role != 'manager')) %}
+  {{ raise('accept_package_config is exclusive to unmanaged manager configuration') }}
+{%- endif %}
 {%- set other = 'wazuh-' ~ ('agent' if c.role == 'manager' else 'manager') %}
-{%- if salt['pkg.version'](other) %}
+{%- if not windows and salt['pkg.version'](other) %}
   {{ raise('Refusing to replace another installed Wazuh role') }}
 {%- endif %}
 {%- set installed = salt['pkg.version']('wazuh-' ~ c.role) %}

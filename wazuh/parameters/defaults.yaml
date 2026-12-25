@@ -5,3 +5,6 @@ values:
   manager_address: null
   config_source: null
   accept_package_config: false
+  manager: null
+  preserve_agent_config: false
+  manager_port: null

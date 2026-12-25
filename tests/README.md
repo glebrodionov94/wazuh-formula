@@ -85,3 +85,19 @@ The script checks the configuration timestamp as well as content and the unit
 invocation. If interrupted, inspect the lab-only `90-salt-lab-failure.conf`
 drop-in, remove it, reload systemd, then dry-run and reapply. This does not
 test automatic rollback of a bad configuration or a failed package upgrade.
+
+## Version and platform checks
+
+- Run `python3 tests/manager_xml.py` alongside `tests/render.py`. The Windows
+  cases set Windows grains and load only a test-local empty package inventory.
+  These checks do not execute Winrepo, Windows ACLs or the Service Control Manager.
+- In a bounded, loopback-only `wazuh-lab` guest after 4.14 acceptance and
+  `saltutil.sync_states`, run `python3 wazuh-formula/tests/manager_settings.py`.
+  This deliberately changes the alert threshold, verifies convergence and
+  restores it. Check the original file if interrupted.
+- For `tests/linux5.py agent` and `tests/linux5.py manager`, use clean disposable
+  Debian guest fixtures named `wazuh-five-lab`, no enrollment or credentials,
+  the 5.0.0-1 signed offline repository under `/opt/repo` and an exported public
+  key at `/srv/lab/wazuh-formula/lab-wazuh.asc`. Run from `/srv/lab` via guest
+  systemd. The scripts use `wazuh.config` and exercise a single failing service
+  prerequisite independently; they do not enable a live cluster.

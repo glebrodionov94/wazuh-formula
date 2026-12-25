@@ -1,9 +1,9 @@
 name: wazuh
-os: Debian
-os_family: Debian
-version: 0.3.1
+os: Debian, Windows
+os_family: Debian, Windows
+version: 0.4.0
 release: 1
 minimum_version: 3008.2
-summary: Wazuh 4.x manager or agent and declarative API groups
-description: Pinned packages, optional configuration and systemd service management
+summary: Wazuh Linux manager, Linux and Windows agents, and API groups
+description: Pinned packages, optional configuration and service management
 top_level_dir: wazuh

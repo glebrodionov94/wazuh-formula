@@ -18,8 +18,9 @@ def valid(role, path):
         return False
     if any(x.tag != 'ossec_config' or not len(x) or (x.tail or '').strip() for x in root):
         return False
-    if role == 'agent':
-        addresses = root.findall('./ossec_config/client/server/address')
+    if role in ('agent', 'agent5'):
+        field = './ossec_config/agent/manager/endpoint' if role == 'agent5' else './ossec_config/client/server/address'
+        addresses = root.findall(field)
         if not addresses or any((a.text or '').strip() in ('', 'MANAGER_IP') for a in addresses):
             return False
         # Validate this candidate, not the live file. Do not copy native diagnostics

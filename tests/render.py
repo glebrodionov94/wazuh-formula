@@ -79,6 +79,69 @@ class Render(unittest.TestCase):
         self.render('wazuh.resources', {'wazuh_resources': {'groups': {'web.1\n': {}}}},
                     'Invalid Wazuh group name')
 
+    def test_external_enrollment(self):
+        data = {'role': 'agent', 'version': '5.0.0-1', 'preserve_agent_config': True}
+        high = self.render('wazuh', {'wazuh_deploy': data})
+        self.assertNotIn('wazuh-config', high)
+        self.assertNotIn('wazuh-validator', high)
+        self.assertIn('wazuh-service', high)
+        self.assertIn('wazuh-enrollment', high)
+        self.render('wazuh', {'wazuh_deploy': dict(data, manager_address='example.org')},
+                    'preserve_agent_config cannot replace')
+
+    def test_linux_five(self):
+        data = {'role': 'manager', 'version': '5.0.0-1', 'manager': {'remote_port': 1517}}
+        high = self.render('wazuh', {'wazuh_deploy': data})
+        self.assertIn({'name': '/etc/wazuh-manager/wazuh-manager.conf'},
+                      high['wazuh-config']['wazuh_manager_config'])
+        self.assertIn({'major': 5}, high['wazuh-config']['wazuh_manager_config'])
+        self.assertIn('wazuh-credentials', high)
+        agent = {'role': 'agent', 'version': '5.0.0-1', 'manager_address': 'manager.example.org'}
+        agent['manager_port'] = 2517
+        cfg = self.render('wazuh', {'wazuh_deploy': agent})['wazuh-config']['file']
+        self.assertIn({'source': 'salt://wazuh/files/agent5.conf.jinja'}, cfg)
+        self.assertIn({'context': {'address': 'manager.example.org', 'port': 2517}}, cfg)
+        self.render('wazuh', {'wazuh_deploy': dict(agent, manager_port=False)}, 'Invalid agent manager_port')
+        self.render('wazuh', {'wazuh_deploy': dict(data, manager={'log_alert_level': 4})},
+                    'Unsupported manager setting')
+        self.render('wazuh', {'wazuh_deploy': dict(data, manager={'remote_port': 70000})},
+                    'Invalid manager port')
+
+    def test_windows_grains(self):
+        # Exercise the actual SLS on a Linux test machine, not Windows runtime providers.
+        conf = self.root / 'minion'
+        original = conf.read_text()
+        settings = json.loads(original)
+        settings['grains'] = {'os': 'Windows', 'os_family': 'Windows', 'osarch': 'AMD64'}
+        # Windows grains disable the Linux package provider. Supply only a read-only
+        # empty inventory in this isolated renderer; never install a mock provider.
+        modules = self.root / 'fixtures/modules'
+        modules.mkdir(parents=True)
+        (modules / 'win_inventory.py').write_text(
+            "__virtualname__ = 'pkg'\ndef __virtual__(): return 'pkg'\n"
+            "def version(name): return ''\n")
+        settings['extension_modules'] = str(modules.parent)
+        conf.write_text(json.dumps(settings))
+        try:
+            self.render('wazuh', {'wazuh_deploy': {'role': 'manager', 'version': '5.0.0'}},
+                        'Manager is Linux-only')
+            for version in ('4.14.12', '5.0.0'):
+                with self.subTest(version=version):
+                    data = {'role': 'agent', 'version': version, 'manager_address': 'manager.example.org'}
+                    high = self.render('wazuh', {'wazuh_deploy': data})
+                    self.assertIn({'version': version}, high['wazuh-package']['pkg'])
+                    self.assertIn({'name': 'wazuh-agent'}, high['wazuh-package']['pkg'])
+                    self.assertIn({'name': 'WazuhSvc'}, high['wazuh-service']['service'])
+                    self.assertIn({'name': r'C:\Program Files (x86)\ossec-agent\ossec.conf'},
+                                  high['wazuh-config']['file'])
+                    self.assertNotIn('/var/ossec', str(high))
+                    self.assertNotIn('wazuh-repository', high)
+                    self.assertNotIn('wazuh-validator', high)
+            self.render('wazuh', {'wazuh_deploy': data, 'wazuh_repository': {}}, 'APT is Linux-only')
+            self.render('wazuh', {'wazuh_deploy': dict(data, version='5.0.0-1')}, 'MSI version')
+        finally:
+            conf.write_text(original)
+
     def test_manager_config_source(self):
         data = {'role': 'manager', 'version': '4.14.12-1', 'config_source': 'salt://lab-manager.conf'}
         high = self.render('wazuh', {'wazuh_deploy': data})

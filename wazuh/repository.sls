@@ -9,7 +9,8 @@
 {%- for field in repo if field not in ['uri', 'key_source', 'key_sha256'] %}
   {{ raise('Unknown wazuh_repository parameter') }}
 {%- endfor %}
-{%- set uri = repo.get('uri', 'https://packages.wazuh.com/4.x/apt/') %}
+{%- set v5 = (salt['pillar.get']('wazuh_deploy:version', '') | string).startswith('5.') %}
+{%- set uri = repo.get('uri', 'https://packages.wazuh.com/production/5.x/apt/' if v5 else 'https://packages.wazuh.com/4.x/apt/') %}
 {%- set source = repo.get('key_source') %}
 {%- set expected = repo.get('key_sha256') %}
 {%- if uri is not string or '..' in uri or not (uri | regex_match('^(https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?/|file:///)[a-zA-Z0-9_./-]*\Z')) %}
