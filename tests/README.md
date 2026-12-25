@@ -61,3 +61,15 @@ APT 2.6, English diagnostics and a fresh Salt lab log. Run from `/srv/lab`:
 - `python3 wazuh-formula/tests/test_config.py` compares native candidate checks
   for a valid port and a port above 65535. `negative.py agent` also checks the
   latter through Salt with unchanged configuration and service identity.
+
+## Service failure and recovery
+
+Run `python3 wazuh-formula/tests/recovery.py` only in the same disposable,
+unregistered agent guest after convergence. This deliberately stops the unit
+and injects a temporary failing `ExecStartPre` under `/run/systemd/system`.
+The apply must fail for the service only. Once the fault is removed, dry-run
+should plan only the service; apply restores it and the next apply is a no-op.
+The script checks the configuration timestamp as well as content and the unit
+invocation. If interrupted, inspect the lab-only `90-salt-lab-failure.conf`
+drop-in, remove it, reload systemd, then dry-run and reapply. This does not
+test automatic rollback of a bad configuration or a failed package upgrade.
