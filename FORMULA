@@ -1,7 +1,7 @@
 name: wazuh
 os: Debian, Windows
 os_family: Debian, Windows
-version: 0.4.0
+version: 0.5.0
 release: 1
 minimum_version: 3008.2
 summary: Wazuh Linux manager, Linux and Windows agents, and API groups

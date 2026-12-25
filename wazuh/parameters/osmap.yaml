@@ -1,0 +1,21 @@
+# Reviewed package families; granular preview is opt-in. No repository is added for candidates.
+Debian:
+  arch: amd64
+  releases: ['12', '13']
+  manager4: ['12', '13']
+  manager5: ['12']  # Lab compatibility only, not a vendor support claim.
+Ubuntu:
+  arch: amd64
+  releases: ['22.04', '24.04']
+  manager4: ['22.04', '24.04']
+  manager5: ['24.04']
+Rocky:
+  arch: x86_64
+  releases: ['9']
+  manager4: []
+  manager5: []
+AlmaLinux:
+  arch: x86_64
+  releases: ['9']
+  manager4: []
+  manager5: []

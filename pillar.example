@@ -5,6 +5,16 @@
 # Не объединяйте несколько wazuh_deploy в одном файле: один узел = одна роль.
 # 08 дополняет Debian, 09 и 10 относятся к API-контроллеру, а не к агенту.
 # Замените имена, адреса, версии, пути и ID. Примеры не содержат секретов.
+# Дополнительные поля ВНУТРИ wazuh_deploy (не копируйте все сразу):
+#   preflight: {enabled: true, min_memory_mb: 4096, min_free_disk_gb: 20}
+#   rollback: {enabled: true, retain: 5, health_timeout: 120}  # Только работающий Manager + manager.
+#   platform_preview: true  # Дополнительные Linux-платформы, см. docs/compatibility.md.
+#   enrollment:  # Пример для 5.0 Agent вместе с preserve_agent_config: true.
+#     enabled: true
+#     agent_name: edge-05
+#     token_ref: sdb://secrets/wazuh/edge-05/token
+#     timeout: 60
+# Примеры 4.x, требования и порядок восстановления после ошибки — docs/agent-linux.md и docs/vault.md.
 # Как вынести версию в common.sls и подключить top.sls: см. README.md.
 
 # === 01. Debian 12 amd64: новый Agent 4.x, Salt управляет всем файлом ===
@@ -37,7 +47,7 @@ wazuh_deploy:
 #     cluster_name: security                   # Имя кластера, не включает кластеризацию.
 #     cluster_port: 1516                       # Связь между Manager.
 #     remote_port: 1517                        # HTTPS для Agent 5.0.
-#     enrollment_port: 1515                    # auth/port, не порт событий.
+#     enrollment_port: 1515                    # auth/port для старого протокола. Agent 5.0: HTTPS 1517.
 #     log_format: plain                        # plain, json или 'plain,json'.
 #     disconnect_time: '10m'                   # Через сколько считать Agent отключённым.
 #     bind_address: '192.0.2.10'               # Только 5.0: локальный IPv4 Manager.
@@ -95,6 +105,7 @@ wazuh_deploy:
 #     monitoring: {}                                   # Только наличие группы.
 
 # === 10. Контроллер: назначить существующие группы агенту ===
+## Политики вместо source: docs/policies.md. Правила и RBAC: docs/controller.md.
 ## Отдельно примените wazuh.memberships после 09 и регистрации агента.
 # wazuh_memberships:
 #   profile: default

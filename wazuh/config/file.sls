@@ -1,4 +1,5 @@
-{%- from "wazuh/map.jinja" import mapdata as cfg, windows, major with context %}
+{%- from "wazuh/map.jinja" import mapdata as cfg, windows, major, rb with context %}
+{%- if rb.enabled %}{{ raise('Guarded changes require wazuh or wazuh.service') }}{% endif %}
 
 include:
   - wazuh.package.install

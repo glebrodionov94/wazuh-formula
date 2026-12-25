@@ -30,11 +30,24 @@
   {{ raise('Expected exactly one public key armor block') }}
 {%- endif %}
 
+{%- set check = salt['pillar.get']('wazuh_deploy:preflight', none) %}
+{%- if check is not none %}
+  {%- from "wazuh/map.jinja" import preflight_enabled with context %}
+  {%- if preflight_enabled %}
+include:
+  - wazuh.preflight
+  {%- endif %}
+{%- endif %}
+
 wazuh-repository-validator:
   file.managed:
     - name: /usr/local/libexec/wazuh-check-apt.py
     - source: salt://wazuh/files/check_repository.py
     - makedirs: true
+    {%- if check is not none and preflight_enabled %}
+    - require:
+      - wazuh_preflight: wazuh-preflight
+    {%- endif %}
     - user: root
     - group: root
     - mode: '0644'

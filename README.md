@@ -24,6 +24,20 @@
 
 [Подключение pillar](#как-подключить-pillar) · [Состояния](#какие-состояния-применять) · [Manager](#manager-на-linux) · [Agent](#agent-на-debian-и-windows) · [APT](#подписанный-apt-источник-для-debian) · [Проверка](#проверка-результата)
 
+## Руководства
+
+- [Установка и preflight](docs/installation.md)
+- [Manager и автоматический откат](docs/manager.md)
+- [Linux Agent и регистрация](docs/agent-linux.md)
+- [Windows Agent](docs/agent-windows.md)
+- [Кластер](docs/cluster.md)
+- [Vault/SDB и подтверждение регистрации](docs/vault.md)
+- [Диагностика](docs/troubleshooting.md)
+- [Обновление](docs/upgrade.md)
+- [Матрица совместимости](docs/compatibility.md)
+
+Изменения по версиям: [CHANGELOG](CHANGELOG.md). Новые параметры `preflight`, `rollback`, `enrollment` и `platform_preview` по умолчанию отключены. Перед их использованием прочитайте соответствующий раздел.
+
 ## Как подключить pillar
 
 В masterless-схеме формула и данные лежат в разных репозиториях:
@@ -107,6 +121,7 @@ salt-call --local pillar.get wazuh_deploy:manager:remote_port
 
 | SLS | Что делает |
 | --- | --- |
+| `wazuh.preflight` | Проверяет платформу и параметры, а при включении — дополнительные требования. |
 | `wazuh.repository` | На Debian управляет одним подписанным источником APT. Нужен блок `wazuh_repository`. |
 | `wazuh.package` | Устанавливает точную версию пакета. Подключает источник, если он задан. |
 | `wazuh.config` | Включает пакет и конфигурацию. Не запрашивает запуск службы и не останавливает уже работающую. |
@@ -143,7 +158,7 @@ salt-call --local pillar.get wazuh_deploy:manager:remote_port
 | `cluster_name` | обе | Имя кластера. Само по себе не включает кластеризацию. |
 | `cluster_port` | обе | Порт связи узлов Manager, например `1516`. |
 | `remote_port` | обе | Порт подключения агентов: 4.x — `1514` в блоке `remote` с `connection=secure`, 5.0 — `1517` в `remote/https`. Порт syslog не заменяется. |
-| `enrollment_port` | обе | Поле `auth/port`, например `1515`. Не путайте с портом передачи событий или REST API. |
+| `enrollment_port` | обе | Поле `auth/port`, например `1515`. В 5.0 это устаревший протокол: новые Agent 5.0 регистрируются по HTTPS на `1517` по умолчанию. |
 | `disconnect_time` | обе | Интервал до признания агента отключённым: 1–5 цифр без начального нуля и `s`, `m`, `h` или `d`, например `'10m'`. |
 | `log_format` | обе | Строка `plain`, `json` или `'plain,json'`. |
 | `log_alert_level` | 4.x | Минимальный уровень записи оповещений, целое `1..16`. |
@@ -222,7 +237,7 @@ salt-call --local --retcode-passthrough pkg.get_package_info wazuh-agent
 APT, POSIX-права и Linux-валидатор XML. Проверьте XML, ACL и службу на тестовой
 Windows до массовой установки. Manager на Windows запрещён.
 
-### Регистрация Agent 5.0
+### Ручная регистрация Agent 5.0
 
 С `preserve_agent_config: true` сначала примените `wazuh.package` с `test=True`,
 затем без него. Доставьте одноразовый токен защищённым файлом вне Git и Salt
@@ -269,9 +284,11 @@ wazuh_repository:
 
 ## Контроллер: группы и членство через API
 
+[Групповые политики из YAML](docs/policies.md) требуют расширения 1.4.0 и Wazuh 4.x. Они заменяют `agent.conf` целиком. [Правила, декодеры и права API](docs/controller.md) применяются отдельными SLS `wazuh.ruleset` и `wazuh.rbac`, не при установке агента.
+
 На доверенном управляющем minion установите в окружение Python, которое использует Salt,
 [saltext-wazuh](https://github.com/glebrodionov94/saltext-wazuh#configuration)
-версии 1.3.0 или совместимую сборку. Для `wazuh.memberships` нужна как минимум
+версии 1.4.0 или совместимую сборку. Для `wazuh.memberships` нужна как минимум
 1.2.0. Проверьте `salt-call --local sys.list_state_functions wazuh_group` и
 `salt-call --local sys.list_state_functions wazuh_agent`. Настройте профиль
 `wazuh:profiles:default` в закрытой конфигурации контроллера, с проверкой TLS,
@@ -339,8 +356,7 @@ salt-call --local --retcode-passthrough state.apply wazuh
 после второго** применения. Для Manager: `systemctl show wazuh-manager -p ActiveState -p InvocationID`.
 Для Linux Agent замените имя на `wazuh-agent`. На Windows проверьте `Get-Service WazuhSvc`
 и время старта процесса службы. После изменения Manager проверьте API и, где
-поддерживается, `wazuh_manager.validate`. Автоматического отката при ошибке
-службы нет: восстановите сохранённую конфигурацию, исправьте pillar и проверьте
+поддерживается, `wazuh_manager.validate`. Без [защищённого режима Manager](docs/manager.md) автоматического отката нет: восстановите сохранённую конфигурацию, исправьте pillar и проверьте
 работоспособность после повторного применения.
 
 | Симптом | Что проверить |
@@ -363,7 +379,7 @@ salt-call --local --retcode-passthrough state.apply wazuh
 | Windows x64, `4.14.12` / `5.0.0` | Только Agent. Рендер с Windows grains и проверка MSI на Linux. Установка и служба на реальной Windows не проверены. |
 
 Формула не устанавливает Indexer, Dashboard или расширение, не выпускает PKI,
-не выполняет регистрацию за агента и не управляет поочерёдным обновлением
+не выполняет принудительную перерегистрацию и не управляет поочерёдным обновлением
 кластера. До развёртывания проверьте зеркало, PKI, права, регистрацию,
 нагрузку, дисковый резерв и восстановление на своей тестовой площадке.
 

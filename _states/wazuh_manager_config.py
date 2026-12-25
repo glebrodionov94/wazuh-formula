@@ -5,6 +5,8 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from xml.parsers import expat
 
@@ -141,4 +143,140 @@ def managed(name, major, settings):
             ret.update(result=True, changes={'fields': changed}, comment='Manager settings updated')
     except (OSError, ValueError, expat.ExpatError, subprocess.SubprocessError):
         ret.update(result=False, comment='Manager configuration or native validation failed')
+    return ret
+
+
+def _active():
+    info = subprocess.check_output(['/usr/bin/systemctl', 'show', '-p', 'ActiveState', '-p', 'InvocationID',
+                                    'wazuh-manager'], text=True, timeout=10, stderr=subprocess.DEVNULL)
+    props = dict(line.split('=', 1) for line in info.splitlines() if '=' in line)
+    return props.get('InvocationID') if props.get('ActiveState') == 'active' else None
+
+
+def _restart(timeout):
+    try:
+        previous = _active()
+        subprocess.run(['/usr/bin/systemctl', 'restart', 'wazuh-manager'], timeout=timeout, check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        current = _active()
+        if not current or current == previous:
+            return False
+        time.sleep(2)
+        return _active() == current
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _write(path, content, meta=None):
+    with path.open('xb') as out:
+        os.fchmod(out.fileno(), 0o600)
+        out.write(content)
+        out.flush()
+        if meta:
+            os.fchown(out.fileno(), meta.st_uid, meta.st_gid)
+            os.fchmod(out.fileno(), stat.S_IMODE(meta.st_mode))
+        os.fsync(out.fileno())
+
+
+def _unchanged(path, meta, content):
+    now = path.lstat()
+    return (stat.S_ISREG(now.st_mode) and now.st_ino == meta.st_ino and now.st_ctime_ns == meta.st_ctime_ns
+            and now.st_size == len(content) and path.read_bytes() == content)
+
+
+@contextmanager
+def _locked_directory(directory):
+    import fcntl
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _prune(store, saved, retain):
+    # The current verified snapshot wins even if the clock moved backwards.
+    older = []
+    for path in store.iterdir():
+        if path == saved or not re.fullmatch(r'[0-9]{19}[.]bak', path.name):
+            continue
+        meta = path.lstat()
+        if (stat.S_ISREG(meta.st_mode) and meta.st_uid == os.geteuid()
+                and meta.st_nlink == 1 and stat.S_IMODE(meta.st_mode) == 0o600):
+            older.append(path)
+    for path in sorted(older, reverse=True)[retain - 1:]:
+        path.unlink()
+
+
+def _transaction(path, store, meta, original, candidate, retain, timeout):
+    store.mkdir(mode=0o700, exist_ok=True)
+    directory = store.lstat()
+    if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
+            or stat.S_IMODE(directory.st_mode) != 0o700):
+        raise ValueError('Unsafe backup directory')
+    with _locked_directory(store) as fd, tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        proposed, previous = Path(tmp) / 'new', Path(tmp) / 'old'
+        _write(proposed, candidate, meta)
+        _write(previous, original, meta)
+        if not _unchanged(path, meta, original):
+            return False, 'conflict'
+        saved = store / (str(time.time_ns()) + '.bak')
+        _write(saved, original)
+        os.fsync(fd)
+        if saved.read_bytes() != original:
+            return False, 'conflict'
+        # Bound verified backups before any later conflict, restart or recovery.
+        _prune(store, saved, retain)
+        if not _unchanged(path, meta, original):
+            return False, 'conflict'
+        os.replace(proposed, path)
+        active = path.lstat()
+        healthy = _restart(timeout)
+        if not _unchanged(path, active, candidate):
+            return False, 'conflict'
+        if not healthy:
+            os.replace(previous, path)
+            recovered = _restart(timeout) and path.read_bytes() == original
+            return False, 'restored' if recovered else 'recovery_failed'
+        return True, 'updated'
+
+
+def guarded(name, major, settings, retain=5, health_timeout=120):
+    """Change a running Manager only, restoring XML and retrying service start on failure."""
+    ret = {'name': name, 'changes': {}, 'result': False, 'comment': 'Guarded manager update rejected'}
+    if (type(major) is not int or major not in _PATHS or name != _PATHS[major]
+            or not isinstance(settings, dict) or not settings or not settings.keys() <= _FIELDS[major].keys()
+            or type(retain) is not int or not 1 <= retain <= 50
+            or type(health_timeout) is not int or not 10 <= health_timeout <= 600):
+        return ret
+    path = Path(name)
+    try:
+        # The config inode is replaced; its existing parent is stable even in test mode.
+        with _locked_directory(path.parent):
+            meta = path.lstat()
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_nlink != 1
+                    or meta.st_size > 2097152 or stat.S_IMODE(meta.st_mode) & ~0o660
+                    or not _active()):
+                ret['comment'] = 'Guarded update requires a running Manager and a private root-owned configuration'
+                return ret
+            original = path.read_bytes()
+            candidate, changed = _edit(original, major, settings)
+            if not changed:
+                ret.update(result=True, comment='Manager settings already match')
+            elif __opts__['test']:  # noqa: F821
+                ret.update(result=None, changes={'fields': changed}, comment='Would back up, validate, update and restart Manager')
+            else:
+                with tempfile.TemporaryDirectory(dir=path.parent) as work:
+                    staged = Path(work) / path.name
+                    _write(staged, candidate, meta)
+                    _validate(str(staged), major)
+                    if staged.read_bytes() != candidate or not _active():
+                        return ret
+                store = Path('/var/backups') / ('salt-wazuh-manager-' + str(major))
+                ok, outcome = _transaction(path, store, meta, original, candidate, retain, health_timeout)
+                ret.update(result=ok, changes={'fields': changed, 'transaction': outcome},
+                           comment='Guarded manager update: ' + outcome)
+    except (ImportError, ValueError, OSError, expat.ExpatError, subprocess.SubprocessError):
+        ret.update(result=False, comment='Guarded update failed; inspect local service, configuration and backup')
     return ret

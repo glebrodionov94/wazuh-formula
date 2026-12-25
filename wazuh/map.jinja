@@ -5,6 +5,7 @@
                          dirs=[tplroot ~ '/parameters']) | load_yaml %}
 {%- set mapdata = stack['values'] %}
 {%- set c = mapdata %}
+{%- if c.platform_preview is not boolean %}{{ raise('platform_preview must be boolean') }}{% endif %}
 {%- set windows = grains.get('os') == 'Windows' %}
 {%- if windows %}
   {%- if c.role != 'agent' %}{{ raise('Manager is Linux-only') }}{% endif %}
@@ -14,8 +15,19 @@
   {%- endif %}
   {%- if c.version not in ['4.14.12', '5.0.0'] %}{{ raise('Pin MSI version 4.14.12 or 5.0.0') }}{% endif %}
 {%- else %}
-  {%- if grains.get('os') != 'Debian' or grains.get('osmajorrelease') | string != '12' or grains.get('osarch') != 'amd64' %}
-    {{ raise('Linux deployment requires Debian 12 amd64') }}
+  {%- import_yaml 'wazuh/parameters/osmap.yaml' as osmap %}
+  {%- set osname = grains.get('os') %}
+  {%- set platform = osmap.get(osname, {}) %}
+  {%- set release = grains.get('osrelease' if osname == 'Ubuntu' else 'osmajorrelease') | string %}
+  {%- if not platform or release not in platform.releases or grains.get('osarch') != platform.arch %}
+    {{ raise('Unsupported Wazuh platform or architecture') }}
+  {%- endif %}
+  {%- if osname != 'Debian' or release != '12' %}
+    {%- if not c.platform_preview %}{{ raise('Additional platforms require platform_preview: true') }}{% endif %}
+    {%- if 'wazuh_repository' in pillar %}{{ raise('Use a separately provisioned native repository for preview platforms') }}{% endif %}
+  {%- endif %}
+  {%- if c.role == 'manager' and c.version is string and release not in platform.get('manager' ~ c.version[:1], []) %}
+    {{ raise('Unsupported Manager release for this operating system') }}
   {%- endif %}
   {%- if c.role not in ['agent', 'manager'] or c.version is not string or not (c.version | regex_match('^(4[.][0-9]+[.][0-9]+-[0-9]+|5[.]0[.]0-1)\\Z')) %}
     {{ raise('Set role and exact 4.x.y-n or 5.0.0-1 package version') }}
@@ -23,7 +35,7 @@
 {%- endif %}
 {%- set major = c.version[0] | int %}
 {%- for key in c %}
-{%- if key not in ['role', 'version', 'config_source', 'manager_address', 'accept_package_config', 'manager', 'preserve_agent_config', 'manager_port'] %}
+{%- if key not in ['role', 'version', 'config_source', 'manager_address', 'accept_package_config', 'manager', 'preserve_agent_config', 'manager_port', 'preflight', 'rollback', 'platform_preview', 'enrollment'] %}
   {{ raise('Unknown wazuh_deploy parameter') }}
 {%- endif %}
 {%- endfor %}
@@ -69,4 +81,69 @@
 {%- set installed = salt['pkg.version']('wazuh-' ~ c.role) %}
 {%- if installed and installed != c.version %}
   {{ raise('Installed Wazuh version differs; perform a planned migration separately') }}
+{%- endif %}
+
+{%- set pf = c.preflight if c.preflight is not none else {'enabled': false} %}
+{%- if pf is not mapping or not pf or pf.get('enabled', true) is not boolean or (not pf.get('enabled', true) and pf | length > 1) %}
+  {{ raise('Invalid preflight options') }}
+{%- endif %}
+{%- for key, value in pf.items() %}
+  {%- if key not in ['enabled','min_memory_mb','min_free_disk_gb','disk_path','check_ports','check_certificates','certificates']
+      or (key in ['check_ports','check_certificates'] and value is not boolean)
+      or (key in ['min_memory_mb','min_free_disk_gb'] and (value is not integer or value < 0))
+      or (key == 'disk_path' and (value is not string or not value or not pf.get('min_free_disk_gb')))
+      or (key == 'certificates' and (value is string or value is mapping or value is not sequence or not value)) %}
+    {{ raise('Invalid preflight field') }}
+  {%- endif %}
+{%- endfor %}
+{%- if pf.get('check_certificates', 'certificates' in pf) != ('certificates' in pf) or (pf.get('check_ports') and c.role != 'manager') %}
+  {{ raise('Invalid preflight: supply PEM paths for check_certificates; check_ports is manager-only') }}
+{%- endif %}
+{%- for path in pf.get('certificates', []) %}
+  {%- if path is not string or not path or '..' in path %}{{ raise('Invalid preflight certificate path') }}{% endif %}
+{%- endfor %}
+{%- set preflight_enabled = pf.get('enabled', true) %}
+{%- set rb = c.rollback if c.rollback is not none else {'enabled': false} %}
+{%- if rb is not mapping or rb.get('enabled') is not boolean or
+       (not rb.enabled and rb | length > 1) or
+       (rb.enabled and (c.role != 'manager' or not c.manager)) or
+       rb.get('retain', 5) is not integer or not 1 <= rb.get('retain', 5) <= 50 or
+       rb.get('health_timeout', 120) is not integer or not 10 <= rb.get('health_timeout', 120) <= 600 %}
+  {{ raise('Invalid rollback: running manager, explicit settings, retain 1..50, health_timeout 10..600') }}
+{%- endif %}
+{%- for key in rb if key not in ['enabled', 'retain', 'health_timeout'] %}{{ raise('Invalid rollback field') }}{% endfor %}
+{%- set en = c.enrollment if c.enrollment is not none else {'enabled': false} %}
+{%- if en is not mapping or en.get('enabled') is not boolean or (not en.enabled and en | length > 1) %}
+  {{ raise('Invalid enrollment options') }}
+{%- endif %}
+{%- if en.enabled %}
+  {%- set extra = ['token_ref'] if major == 5 else ['manager','ca_path','password_ref','port','groups'] %}
+  {%- for k in en if k not in ['enabled','agent_name','force','timeout'] + extra %}{{ raise('Invalid enrollment field for this version') }}{% endfor %}
+  {%- if c.role != 'agent' or en.get('force', false) is not sameas false or en.get('agent_name') is not string
+        or not (en.agent_name | regex_match('^[A-Za-z0-9_-][A-Za-z0-9_.-]{1,127}\\Z'))
+        or en.get('timeout',60) is not integer or not 5 <= en.get('timeout',60) <= 600
+        or (major == 5 and (not c.preserve_agent_config or not en.get('token_ref')))
+        or (major == 4 and (not en.get('manager') or not en.get('ca_path') or (windows and 'password_ref' in en)
+            or (c.manager_address and en.manager != c.manager_address))) %}
+    {{ raise('Invalid enrollment: check name, version-specific credentials and configuration mode') }}
+  {%- endif %}
+  {%- if major == 4 %}
+    {%- if en.manager is not string or not (en.manager | regex_match('^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}\\Z'))
+          or en.get('port',1515) is not integer or not 1 <= en.get('port',1515) <= 65535
+          or en.ca_path is not string or not en.ca_path or '..' in en.ca_path
+          or (not windows and not en.ca_path.startswith('/'))
+          or en.get('groups',[]) is string or en.get('groups',[]) is mapping or en.get('groups',[]) is not sequence %}
+      {{ raise('Invalid enrollment manager, CA path, port or group list') }}
+    {%- endif %}
+    {%- for g in en.get('groups', []) %}
+      {%- if g is not string or not (g | regex_match('^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\\Z')) or g | lower == 'all' %}
+        {{ raise('Invalid enrollment group') }}
+      {%- endif %}
+    {%- endfor %}
+  {%- endif %}
+  {%- for k in ['token_ref','password_ref'] if k in en %}
+    {%- if en[k] is not string or not (en[k] | regex_match('^sdb://[A-Za-z0-9_-]+/[A-Za-z0-9_./:-]+\\Z')) or '..' in en[k] %}
+      {{ raise('Invalid enrollment: only local SDB references are accepted') }}
+    {%- endif %}
+  {%- endfor %}
 {%- endif %}

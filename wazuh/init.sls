@@ -1,4 +1,2 @@
 include:
-  - .package
-  - .config
   - .service

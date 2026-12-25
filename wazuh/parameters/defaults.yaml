@@ -8,3 +8,7 @@ values:
   manager: null
   preserve_agent_config: false
   manager_port: null
+  preflight: null
+  rollback: null
+  platform_preview: false
+  enrollment: null
