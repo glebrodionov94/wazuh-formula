@@ -139,6 +139,19 @@ class Render(unittest.TestCase):
                     self.assertNotIn('wazuh-validator', high)
             self.render('wazuh', {'wazuh_deploy': data, 'wazuh_repository': {}}, 'APT is Linux-only')
             self.render('wazuh', {'wazuh_deploy': dict(data, version='5.0.0-1')}, 'MSI version')
+            # Native Salt 3008.6 on Server 2022 omits osarch, but reports AMD64.
+            for osarch, cpuarch in [('x86', 'AMD64'), ('', 'ARM64'), ('', '')]:
+                settings['grains'].update(osarch=osarch, cpuarch=cpuarch)
+                conf.write_text(json.dumps(settings))
+                self.render('wazuh', {'wazuh_deploy': data}, 'Windows requires an x64 OS')
+            settings['grains'].update(osarch='', cpuarch='AMD64')
+            conf.write_text(json.dumps(settings))
+            high = self.render('wazuh', {'wazuh_deploy': data})
+            self.assertIn({'name': 'WazuhSvc'}, high['wazuh-service']['service'])
+            # win_file.stats raises instead of returning an empty dict for missing keys.
+            self.assertIn('test', high['wazuh-enrollment'])
+            self.assertNotIn('file.stats', str(high['wazuh-enrollment']))
+            self.assertIn('wazuh-enrollment', str(high['wazuh-service']))
         finally:
             conf.write_text(original)
 

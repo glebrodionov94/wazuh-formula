@@ -10,7 +10,11 @@
 {%- if windows %}
   {%- if c.role != 'agent' %}{{ raise('Manager is Linux-only') }}{% endif %}
   {%- if 'wazuh_repository' in pillar %}{{ raise('APT is Linux-only') }}{% endif %}
-  {%- if grains.get('osarch', '') | lower not in ['amd64', 'x86_64', '64-bit', '64bit'] %}
+  {%- set arch = grains.get('osarch') %}
+  {%- if (arch is none or arch == '') and grains.get('cpuarch', '') | lower in ['amd64', 'x86_64'] %}
+    {%- set arch = grains['cpuarch'] %}
+  {%- endif %}
+  {%- if arch | lower not in ['amd64', 'x86_64', '64-bit', '64bit'] %}
     {{ raise('Windows requires an x64 OS and standard agent install path') }}
   {%- endif %}
   {%- if c.version not in ['4.14.12', '5.0.0'] %}{{ raise('Pin MSI version 4.14.12 or 5.0.0') }}{% endif %}

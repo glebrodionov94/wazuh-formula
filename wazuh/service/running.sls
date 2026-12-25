@@ -29,12 +29,16 @@ wazuh-enrollment:
 {%- elif major == 5 and cfg.role == 'agent' %}
 wazuh-enrollment:
   test.fail_without_changes:
-    - name: Wazuh 5 agent enrollment
+    - name: Wazuh 5 agent enrollment requires a nonempty client.keys
     - comment: Enroll the Wazuh 5 agent using a protected token file before starting it
+    {# win_file.stats raises when no keys exist. A missing file must block startup. #}
+    {%- set key_path = 'C:\\Program Files (x86)\\ossec-agent\\client.keys' if windows else '/var/ossec/etc/client.keys' %}
+    {%- if not windows or salt['file.file_exists'](key_path) %}
     - unless:
       - fun: file.stats
-        path: {{ "'C:\\Program Files (x86)\\ossec-agent\\client.keys'" if windows else '/var/ossec/etc/client.keys' }}
+        path: {{ key_path | json }}
         get_return: size
+    {%- endif %}
     - require:
       - pkg: wazuh-package
 {%- endif %}
