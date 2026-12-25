@@ -1,4 +1,120 @@
+# Wazuh: образцы pillar для одного узла. Это YAML, без Jinja.
+# Активен только 01 (Agent 4.x). Его шаблон ЗАМЕНЯЕТ весь ossec.conf.
+# Для другой роли скопируйте только нужный раздел в <minion-id>.sls,
+# снимите один префикс «# » со строк YAML. Строки «##» оставьте комментариями.
+# Не объединяйте несколько wazuh_deploy в одном файле: один узел = одна роль.
+# 08 дополняет Debian, 09 и 10 относятся к API-контроллеру, а не к агенту.
+# Замените имена, адреса, версии, пути и ID. Примеры не содержат секретов.
+# Как вынести версию в common.sls и подключить top.sls: см. README.md.
+
+# === 01. Debian 12 amd64: новый Agent 4.x, Salt управляет всем файлом ===
 wazuh_deploy:
   role: agent
-  version: 4.14.12-1
-  manager_address: manager.example.org
+  version: '4.14.12-1'                 # Версия DEB с ревизией; не «latest».
+  manager_address: manager.example.org  # DNS или IPv4, без схемы и порта.
+  manager_port: 1514                   # TCP для событий, не порт API или регистрации.
+
+# === 02. Debian 12 amd64: Agent 5.0 с внешней регистрацией ===
+## Сначала wazuh.package, затем регистрация, затем wazuh. См. README.
+## Salt не заменит локальный ossec.conf. Этот флаг сам агента не регистрирует.
+# wazuh_deploy:
+#   role: agent
+#   version: '5.0.0-1'
+#   preserve_agent_config: true
+## Для шаблона вместо preserve_agent_config укажите адрес. Порт необязателен.
+## Это заменит весь файл, в том числе локальные настройки доверия.
+##   manager_address: manager.example.org
+##   manager_port: 1517
+
+# === 03. Debian 12 amd64: Manager 5.0, точечное изменение XML ===
+## Сначала синхронизируйте _states. Задайте только нужные существующие поля.
+## Не копируйте вымышленные адреса в рабочую среду. PKI и local.env вне pillar.
+# wazuh_deploy:
+#   role: manager
+#   version: '5.0.0-1'
+#   manager:
+#     node_name: manager05                     # Имя узла Wazuh, не обязательно minion ID.
+#     cluster_name: security                   # Имя кластера, не включает кластеризацию.
+#     cluster_port: 1516                       # Связь между Manager.
+#     remote_port: 1517                        # HTTPS для Agent 5.0.
+#     enrollment_port: 1515                    # auth/port, не порт событий.
+#     log_format: plain                        # plain, json или 'plain,json'.
+#     disconnect_time: '10m'                   # Через сколько считать Agent отключённым.
+#     bind_address: '192.0.2.10'               # Только 5.0: локальный IPv4 Manager.
+#     indexer_url: 'https://indexer.example.org:9200'  # Только 5.0: один существующий host.
+
+# === 04. Debian 12 amd64: Manager 4.x, точечное изменение XML ===
+## Остальные поля XML остаются на узле. Для remote_port нужен connection=secure.
+# wazuh_deploy:
+#   role: manager
+#   version: '4.14.12-1'
+#   manager:
+#     node_name: manager01
+#     remote_port: 1514
+#     log_alert_level: 3                # Только 4.x: целое 1..16.
+#     queue_size: 131072                # Только 4.x: целое 1..262144.
+
+# === 05. Windows x64: Agent 4.x, подготовленный Winrepo ===
+## MSI без суффикса -1. Не подключайте Linux common.sls или wazuh_repository.
+# wazuh_deploy:
+#   role: agent
+#   version: '4.14.12'
+#   manager_address: manager.example.org
+#   manager_port: 1514
+
+# === 06. Windows x64: Agent 5.0, сохранить результат регистрации ===
+## Нужны Winrepo и отдельно выполненная регистрация через wazuh-agent-auth.exe.
+# wazuh_deploy:
+#   role: agent
+#   version: '5.0.0'
+#   preserve_agent_config: true
+
+# === 07. Manager: оставить конфигурацию пакета или существующего узла ===
+## Не совмещайте с manager или config_source. Службой всё ещё управляет wazuh.
+# wazuh_deploy:
+#   role: manager
+#   version: '5.0.0-1'
+#   accept_package_config: true
+
+# === 08. Необязательно: подписанный APT-источник для Debian ===
+## Добавьте рядом с wazuh_deploy, если Salt должен управлять источником.
+## Впишите SHA-256 именно своего проверенного открытого ключа: 64 символа 0-9a-f.
+## Без uri формула выбирает официальный источник по версии. Пример зеркала ниже.
+# wazuh_repository:
+#   key_source: salt://keys/wazuh.asc
+#   key_sha256: 'REPLACE_WITH_64_LOWERCASE_HEX_DIGITS'
+##   uri: https://mirror.example.org/wazuh/5.x/apt/
+
+# === 09. Контроллер: создать группы и управлять общим agent.conf ===
+## Отдельно примените wazuh.resources после запуска API. Имя профиля не пароль.
+# wazuh_resources:
+#   profile: default
+#   groups:
+#     linux:
+#       source: salt://examples/files/linux-agent.conf  # Полный групповой agent.conf.
+#     monitoring: {}                                   # Только наличие группы.
+
+# === 10. Контроллер: назначить существующие группы агенту ===
+## Отдельно примените wazuh.memberships после 09 и регистрации агента.
+# wazuh_memberships:
+#   profile: default
+#   agents:
+#     edge-01:                          # Точное имя в Wazuh, не произвольный ярлык.
+#       identifier: '001'               # Строка из API с ведущими нулями.
+#       groups: [linux, monitoring]
+#       exact: false                    # true удаляет лишние группы, кроме default.
+
+# === 11. Agent: свой полный ossec.conf вместо встроенного шаблона ===
+## Выложите проверенный файл в Salt fileserver. Не помещайте в него секреты.
+## Не добавляйте manager_address, manager_port или preserve_agent_config: true.
+# wazuh_deploy:
+#   role: agent
+#   version: '4.14.12-1'
+#   config_source: salt://site/wazuh/edge-01/ossec.conf
+
+# === 12. Только Manager 4.x: заменить весь ossec.conf ===
+## Если есть локальные ключи, используйте 04. Для Manager 5.0 этот режим запрещён.
+# wazuh_deploy:
+#   role: manager
+#   version: '4.14.12-1'
+#   config_source: salt://site/wazuh/manager-01/ossec.conf
