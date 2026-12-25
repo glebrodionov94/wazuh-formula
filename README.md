@@ -296,7 +296,7 @@ wazuh_repository:
 
 На доверенном управляющем minion установите в окружение Python, которое использует Salt,
 [saltext-wazuh](https://github.com/glebrodionov94/saltext-wazuh#configuration)
-версии 1.4.0 или совместимую сборку. Для `wazuh.memberships` нужна как минимум
+версии 1.5.0 или совместимую сборку. Для `wazuh.memberships` нужна как минимум
 1.2.0. Проверьте `salt-call --local sys.list_state_functions wazuh_group` и
 `salt-call --local sys.list_state_functions wazuh_agent`. Настройте профиль
 `wazuh:profiles:default` в закрытой конфигурации контроллера, с проверкой TLS,
@@ -340,6 +340,16 @@ wazuh_memberships:
 Для группы запрещены `.`, `..` и `all`. Запускайте каждый SLS отдельно по схеме
 ниже, заменяя `wazuh` на имя нужного состояния. Даже в `test=True` контроллеру
 нужен доступ к API для чтения текущих настроек.
+
+## Отдельное обслуживание
+
+Для следующих SLS требуется `saltext.wazuh` 1.5.0. Они не входят в `wazuh` и не запускаются автоматически.
+
+| SLS | Где запускать | Что важно |
+| --- | --- | --- |
+| `wazuh.certificates` | На узле с [локальными PEM-файлами](docs/certificates.md) | Проверяет файлы даже в `test=True`, ничего не заменяет. |
+| `wazuh.backup` | На Linux Manager 4.x или 5.0 | [Именованный снимок XML](https://github.com/glebrodionov94/saltext-wazuh/blob/main/docs/backup.md), а не копия всего сервера. Если XML изменится, остановите Manager и заблокируйте запуск через `systemctl mask --runtime wazuh-manager.service` до `test=True`. |
+| `wazuh.rolling` | Только на выделенном управляющем minion | [Отдельный план перезапуска 4.x](https://github.com/glebrodionov94/saltext-wazuh/blob/main/docs/rolling.md). Не проверен на живом кластере. Не обновляет пакеты. |
 
 ## Проверка результата
 
